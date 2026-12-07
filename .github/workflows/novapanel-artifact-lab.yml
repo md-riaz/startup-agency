@@ -1,0 +1,47 @@
+name: NovaPanel Laravel artifact lab
+on:
+  push:
+    branches: [novapanel-artifact-lab]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Build a DB-free Laravel staging tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          app="$RUNNER_TEMP/np-app"
+          stage="$RUNNER_TEMP/np-artifact"
+          mkdir -p "$app" "$stage"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://codeload.github.com/laravel/laravel/tar.gz/b36082a239753c8bff7e2df152b534c675da7282 \
+            | tar -xz --strip-components=1 -C "$app"
+          cp novapanel-artifact-lab/routes.php "$app/routes/web.php"
+          cp novapanel-artifact-lab/release-marker.txt "$app/release-marker.txt"
+          grep -xE '[AB]' "$app/release-marker.txt"
+          php -l "$app/routes/web.php"
+          (
+            cd "$app"
+            composer require laravel/framework:12.75.0 --no-update --no-interaction
+            composer install --no-dev --prefer-dist --optimize-autoloader --no-interaction --no-progress
+          )
+          rsync -a --exclude='.env*' --exclude='.git*' --exclude='/bootstrap/cache' \
+            --exclude='/storage' --exclude='/public/storage' "$app/" "$stage/"
+          test -f "$stage/vendor/autoload.php"
+          test -f "$stage/bootstrap/app.php"
+          test -f "$stage/public/index.php"
+          test -z "$(find "$stage" -type l -print -quit)"
+      - name: Upload the clean Laravel archive
+        id: upload
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: novapanel-laravel
+          path: ${{ runner.temp }}/np-artifact/
+          if-no-files-found: error
+          retention-days: 7
